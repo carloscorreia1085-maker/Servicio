@@ -1,0 +1,28 @@
+/* Estilos para eventos */
+.fc-event {
+    border-radius: 5px;
+    padding: 5px;
+    margin: 2px;
+}
+
+.fc-event .fc-event-main {
+    position: relative;
+    padding: 5px;
+}
+
+.event-title {
+    font-weight: bold;
+    margin-bottom: 3px;
+}
+
+.event-user {
+    font-size: 0.8em;
+    opacity: 0.8;
+}
+
+/* Toastify */
+.toastify {
+    font-family: 'Arial', sans-serif;
+    padding: 15px;
+    border-radius: 5px;
+}

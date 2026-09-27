@@ -1,0 +1,1791 @@
+<?php
+
+// Configuración de sesión segura con tiempo limitado (20 minutos)
+session_set_cookie_params([
+    'lifetime' => 1200, // 20 minutos
+    'path' => '/',
+    'domain' => $_SERVER['HTTP_HOST'],
+    'secure' => isset($_SERVER['HTTPS']),
+    'httponly' => true,
+    'samesite' => 'Strict'
+]);
+
+// Configurar headers para evitar caché
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
+header("Cache-Control: post-check=0, pre-check=0", false);
+header("Pragma: no-cache");
+header("Expires: Thu, 01 Jan 1970 00:00:00 GMT");
+
+session_start();
+
+// Verificar autenticación y tiempo de sesión
+if (!isset($_SESSION['ID_USUARIO']) || $_SESSION['Rol'] !== 'ADMIN') {
+    header("Location: ../index.php?session_expired=1");
+    exit();
+}
+
+// Verificar inactividad (20 minutos)
+if (isset($_SESSION['LAST_ACTIVITY']) && (time() - $_SESSION['LAST_ACTIVITY'] > 1200)) {
+    // Sesión expirada
+    session_unset();
+    session_destroy();
+    header("Location: ../index.php?session_expired=1");
+    exit();
+}
+
+// Actualizar tiempo de última actividad
+$_SESSION['LAST_ACTIVITY'] = time();
+
+// Regenerar ID de sesión periódicamente para seguridad
+if (!isset($_SESSION['CREATED'])) {
+    $_SESSION['CREATED'] = time();
+} elseif (time() - $_SESSION['CREATED'] > 1800) { // 30 minutos
+    session_regenerate_id(true);
+    $_SESSION['CREATED'] = time();
+}
+?>
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Panel de Administración</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <link href='https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.8/main.min.css' rel='stylesheet'>
+    <link href='https://cdn.jsdelivr.net/npm/@fullcalendar/daygrid@6.1.8/main.min.css' rel='stylesheet'>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href='https://cdn.jsdelivr.net/npm/@fullcalendar/timegrid@6.1.8/main.min.css' rel='stylesheet'>
+    <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.9/index.global.min.js'></script>
+    <style>
+ :root {
+  --color-primario: #5c2d91; /* Púrpura eclesiástico */
+  --color-secundario: #d4af37; /* Dorado litúrgico */
+  --color-terciario: #1e3a8a; /* Azul mariano */
+  --color-texto: #333333;
+  --color-texto-claro: #f8f8f8;
+  --sombra-suave: 0 4px 6px rgba(0, 0, 0, 0.1);
+  --transicion: all 0.3s ease-in-out;
+}
+
+/* Estilos base mejorados */
+body {
+  font-family: 'Merriweather', serif;
+  background-color: #f5f5f5;
+}
+
+.container-admin {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 20px;
+  padding: 20px;
+  min-height: 100vh;
+  background: linear-gradient(135deg, #f9f9f9 0%, #e6e6e6 100%);
+}
+
+/* Panel lateral con temática eclesiástica */
+.sidebar {
+  background: linear-gradient(to bottom, var(--color-primario), var(--color-terciario));
+  border-radius: 15px;
+  box-shadow: var(--sombra-suave);
+  padding: 20px;
+  color: var(--color-texto-claro);
+  position: relative;
+  overflow: hidden;
+}
+
+.sidebar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 10px;
+  background: var(--color-secundario);
+}
+
+.management-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Secciones con diseño de vitral */
+.search-section, #calendar-container {
+  background: white;
+  padding: 25px;
+  border-radius: 15px;
+  box-shadow: var(--sombra-suave);
+  transition: var(--transicion);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(212, 175, 55, 0.3);
+}
+
+.search-section:hover, #calendar-container:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
+}
+
+.search-section::after, #calendar-container::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  background: linear-gradient(90deg, var(--color-primario), var(--color-secundario));
+}
+
+/* Calendario con estilo eclesiástico */
+#calendar {
+  height: 800px;
+}
+
+.fc-header-toolbar {
+  margin-bottom: 1em;
+  background: var(--color-primario);
+  color: white;
+  padding: 10px;
+  border-radius: 8px;
+}
+
+.fc-daygrid-day-events {
+  margin: 0;
+  min-height: 1.5em;
+}
+
+.fc-event {
+  border-radius: 4px;
+  border: none !important;
+  margin: 1px 2px;
+  padding: 3px 5px !important;
+  overflow: visible !important;
+  min-height: 24px;
+  font-size: 12px;
+  background-color: var(--color-primario);
+  color: white;
+  transition: var(--transicion);
+}
+
+.fc-event:hover {
+  background-color: var(--color-terciario);
+  transform: scale(1.02);
+}
+
+.fc-daygrid-event {
+  box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+}
+
+.fc-daygrid-day.fc-day-today {
+  background-color: rgba(212, 175, 55, 0.15);
+}
+
+/* Resultados de usuarios */
+.user-result {
+  cursor: pointer;
+  padding: 12px 15px;
+  border-radius: 8px;
+  margin: 5px 0;
+  transition: var(--transicion);
+  background: #fff;
+  border: 1px solid #dee2e6;
+  position: relative;
+}
+
+.user-result:hover {
+  background: rgba(92, 45, 145, 0.1);
+  transform: translateX(5px);
+  border-left: 4px solid var(--color-secundario);
+}
+
+.user-result::before {
+  content: "✝";
+  margin-right: 10px;
+  color: var(--color-secundario);
+}
+
+.table-responsive {
+  max-height: 400px;
+  overflow-y: auto;
+  border-radius: 10px;
+  box-shadow: inset 0 0 10px rgba(0,0,0,0.1);
+}
+
+/* Botón de cerrar sesión */
+.search-section.text-center {
+  margin-top: auto;
+  padding: 15px;
+  background: linear-gradient(to right, var(--color-primario), var(--color-terciario));
+  color: white;
+  border-radius: 15px;
+}
+
+.btn-danger {
+  background-color: #dc3545;
+  border-color: #dc3545;
+  transition: var(--transicion);
+  padding: 10px 20px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+
+.btn-danger:hover {
+  background-color: #c82333;
+  border-color: #bd2130;
+  transform: translateY(-2px) scale(1.05);
+  box-shadow: 0 5px 15px rgba(220, 53, 69, 0.4);
+}
+
+/* Ajustes responsivos */
+@media (max-width: 768px) {
+  .container-admin {
+    grid-template-columns: 1fr;
+  }
+  
+  .fc-event {
+    font-size: 11px !important;
+    padding: 1px 3px !important;
+  }
+  
+  .fc .fc-daygrid-day-frame {
+    min-height: 80px;
+  }
+}
+
+/* Animaciones adicionales */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.search-section, #calendar-container {
+  animation: fadeIn 0.5s ease-out forwards;
+}
+
+/* Efecto de vitral para elementos */
+.vitral-effect {
+  background: linear-gradient(135deg, 
+    rgba(92, 45, 145, 0.1) 0%, 
+    rgba(212, 175, 55, 0.1) 50%, 
+    rgba(30, 58, 138, 0.1) 100%);
+  border-radius: 15px;
+  padding: 20px;
+  margin-bottom: 20px;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+}
+.floating-activity-buttons {
+    position: fixed;
+    right: 30px;
+    bottom: 30px;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 220px;
+    pointer-events: none; /* Solo los botones reciben eventos */
+}
+.floating-activity-buttons button {
+    pointer-events: auto;
+    box-shadow: 0 4px 12px rgba(30,58,138,0.15);
+    font-weight: 600;
+    font-size: 1rem;
+}
+@media (max-width: 600px) {
+    .floating-activity-buttons {
+        right: 10px;
+        bottom: 10px;
+        width: 90vw;
+        max-width: 320px;
+    }
+}
+    </style>
+</head>
+<body>
+<style> 
+    /* Modal para eventos del calendario */
+.event-modal .modal-header {
+    background: linear-gradient(135deg, var(--color-primario), var(--color-terciario));
+    color: white;
+    border-radius: 15px 15px 0 0;
+    position: relative;
+    overflow: hidden;
+}
+
+.event-modal .modal-header::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: var(--color-secundario);
+}
+
+.event-modal .modal-content {
+    border: none;
+    border-radius: 15px;
+    box-shadow: 0 15px 35px rgba(0,0,0,0.1);
+}
+
+.event-modal .form-control:focus {
+    border-color: var(--color-primario);
+    box-shadow: 0 0 0 0.2rem rgba(92, 45, 145, 0.25);
+}
+
+.color-picker {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+}
+
+.color-option {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 3px solid transparent;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    position: relative;
+}
+
+.color-option:hover {
+    transform: scale(1.1);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+
+.color-option.selected {
+    border-color: #333;
+    transform: scale(1.15);
+}
+
+.color-option.selected::after {
+    content: "✓";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: white;
+    font-weight: bold;
+    text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+}
+
+.date-info {
+    background: linear-gradient(135deg, #f8f9fa, #e9ecef);
+    border-radius: 10px;
+    padding: 15px;
+    margin-bottom: 20px;
+    border-left: 4px solid var(--color-secundario);
+}
+
+.time-inputs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+}
+</style>
+
+    <div class="container-admin">
+        <!-- Secciones de gestión -->
+        <div class="management-sections">
+            <!-- Gestión de Usuarios -->
+            <div class="search-section">
+                <h4 class="mb-4">Gestión de Usuarios</h4>
+                <div class="input-group mb-3">
+                    <input type="text" class="form-control" id="userSearch" placeholder="Buscar usuario...">
+                </div>
+                <div id="searchResults" class="mt-3"></div>
+                <div id="userDetails" class="mt-4"></div>
+                
+            </div>
+            <!-- Modal para agregar evento al calendario -->
+<div class="modal fade event-modal" id="addEventModal" tabindex="-1" aria-labelledby="addEventModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="addEventModalLabel">
+                    <i class="fas fa-calendar-plus me-2"></i>Nuevo Evento
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="date-info">
+                    <h6><i class="fas fa-calendar-day me-2"></i>Fecha Seleccionada</h6>
+                    <span id="selectedDate" class="fw-bold"></span>
+                </div>
+
+                <form id="eventForm">
+                    <div class="mb-4">
+                        <label for="eventTitle" class="form-label">
+                            <i class="fas fa-heading me-2"></i>Título del Evento
+                        </label>
+                        <input type="text" class="form-control" id="eventTitle" 
+                               placeholder="Ingrese el nombre del evento..." 
+                               maxlength="100" required>
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="form-label">
+                            <i class="fas fa-palette me-2"></i>Color del Evento
+                        </label>
+                        <div class="color-picker">
+                            <div class="color-option selected" data-color="#2196F3" style="background-color: #2196F3;"></div>
+                            <div class="color-option" data-color="#4CAF50" style="background-color: #4CAF50;"></div>
+                            <div class="color-option" data-color="#FF9800" style="background-color: #FF9800;"></div>
+                            <div class="color-option" data-color="#9C27B0" style="background-color: #9C27B0;"></div>
+                            <div class="color-option" data-color="#E91E63" style="background-color: #E91E63;"></div>
+                            <div class="color-option" data-color="#607D8B" style="background-color: #607D8B;"></div>
+                        </div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                    <i class="fas fa-times me-2"></i>Cancelar
+                </button>
+                <button type="button" class="btn btn-primary" onclick="saveEventFromModal()">
+                    <i class="fas fa-save me-2"></i>Guardar Evento
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+<script> // NUEVA FUNCIÓN: Descargar todas las actividades
+async function downloadAllActivities() {
+    // Mostrar loader
+    const loadingToast = Toastify({
+        text: "Cargando todas las actividades...",
+        duration: -1,
+        close: true,
+        gravity: "top",
+        position: "right",
+        backgroundColor: "linear-gradient(to right, #00b09b, #96c93d)",
+    }).showToast();
+
+    try {
+        const response = await axios.get('get_all_activities.php');
+        
+        if (!response.data.success) {
+            throw new Error(response.data.error || 'Error desconocido');
+        }
+
+        const activities = response.data.activities;
+        
+        if (activities.length === 0) {
+            Toastify({
+                text: "No hay actividades para descargar",
+                duration: 3000,
+                close: true,
+                gravity: "top",
+                position: "right",
+                backgroundColor: "linear-gradient(to right, #ff9800, #ffc107)",
+            }).showToast();
+            return;
+        }
+
+        // Crear el Excel con todas las actividades
+        createAllActivitiesExcel(activities);
+
+        Toastify({
+            text: `Descargadas ${activities.length} actividades correctamente`,
+            duration: 3000,
+            close: true,
+            gravity: "top",
+            position: "right",
+            backgroundColor: "linear-gradient(to right, #00b09b, #96c93d)",
+        }).showToast();
+
+    } catch (error) {
+        console.error('Error al descargar todas las actividades:', error);
+        Toastify({
+            text: `Error: ${error.response?.data?.error || error.message}`,
+            duration: 4000,
+            close: true,
+            gravity: "top",
+            position: "right",
+            backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+        }).showToast();
+    } finally {
+        loadingToast.hideToast();
+    }
+}
+
+// NUEVA FUNCIÓN: Crear Excel con todas las actividades
+function createAllActivitiesExcel(activities) {
+    const wb = XLSX.utils.book_new();
+    
+    // Datos institucionales
+    const parroquia = "Parroquia San Pablo Apóstol";
+    const direccion = "Av Caurimare, Colinas de Bello Monte";
+    const fechaReporte = `Fecha del reporte: ${new Date().toLocaleDateString('es-ES')}`;
+    
+    // Crear hoja de resumen
+    const summaryData = [
+        ["✝️", parroquia],
+        ["", direccion],
+        ["", ""],
+        ["", "REPORTE GENERAL DE ACTIVIDADES"],
+        ["", fechaReporte],
+        ["", `Total de actividades: ${activities.length}`],
+        [],
+        ["Actividad", "Fecha", "Inscritos", "Pagaron", "Pendientes"]
+    ];
+
+    let totalInscritos = 0;
+    let totalPagaron = 0;
+
+    activities.forEach(activity => {
+        const inscritos = activity.usuarios.length;
+        const pagaron = activity.usuarios.filter(u => u.PAGO == 1).length;
+        const pendientes = inscritos - pagaron;
+        
+        totalInscritos += inscritos;
+        totalPagaron += pagaron;
+        
+        summaryData.push([
+            activity.nombre_actividad,
+            activity.fecha_actividad,
+            inscritos,
+            pagaron,
+            pendientes
+        ]);
+    });
+
+    // Fila de totales
+    summaryData.push([]);
+    summaryData.push([
+        "TOTALES",
+        "",
+        totalInscritos,
+        totalPagaron,
+        totalInscritos - totalPagaron
+    ]);
+
+    const summaryWs = XLSX.utils.aoa_to_sheet(summaryData);
+    
+    // Aplicar estilos al resumen
+    applySummaryStyles(summaryWs, activities.length);
+    
+    XLSX.utils.book_append_sheet(wb, summaryWs, "Resumen General");
+
+    // Crear una hoja para cada actividad
+    activities.forEach((activity, index) => {
+        if (activity.usuarios.length > 0) {
+            const activityData = [
+                ["✝️", parroquia],
+                ["", direccion],
+                ["", ""],
+                ["", `Actividad: ${activity.nombre_actividad}`],
+                ["", `Fecha: ${activity.fecha_actividad}`],
+                ["", `Total de inscritos: ${activity.usuarios.length}`],
+                [],
+                ["Nombre", "Apellido", "Teléfono", "Correo", "Pago", "Fecha Registro"]
+            ];
+
+            activity.usuarios.forEach(user => {
+                activityData.push([
+                    user.Nombre,
+                    user.Apellido,
+                    user.Telefono,
+                    user.Correo,
+                    user.PAGO == 1 ? 'Sí' : 'No',
+                    user.FECHA_REGISTRO || 'N/A'
+                ]);
+            });
+
+            const activityWs = XLSX.utils.aoa_to_sheet(activityData);
+            applyActivityStyles(activityWs, activity.usuarios.length);
+            
+            // Nombre de hoja limitado a 31 caracteres
+            let sheetName = activity.nombre_actividad.substring(0, 28);
+            if (activity.nombre_actividad.length > 28) {
+                sheetName += "...";
+            }
+            
+            XLSX.utils.book_append_sheet(wb, activityWs, sheetName);
+        }
+    });
+
+    // Guardar el archivo
+    const fileName = `Reporte_Todas_Actividades_${new Date().toLocaleDateString('es-ES').replace(/\//g, '-')}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+}
+
+// NUEVA FUNCIÓN: Aplicar estilos al resumen
+function applySummaryStyles(ws, numActivities) {
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    
+    // Logo
+    const cellLogo = XLSX.utils.encode_cell({ r: 0, c: 0 });
+    if (ws[cellLogo]) {
+        ws[cellLogo].s = {
+            font: { bold: true, sz: 22, color: { rgb: "D4AF37" } },
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+    
+    // Parroquia
+    const cellParroquia = XLSX.utils.encode_cell({ r: 0, c: 1 });
+    if (ws[cellParroquia]) {
+        ws[cellParroquia].s = {
+            font: { bold: true, sz: 16, color: { rgb: "5C2D91" } },
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+    
+    // Título del reporte
+    const cellTitulo = XLSX.utils.encode_cell({ r: 3, c: 1 });
+    if (ws[cellTitulo]) {
+        ws[cellTitulo].s = {
+            font: { bold: true, sz: 18, color: { rgb: "D4AF37" } },
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+    
+    // Encabezados de tabla (fila 7)
+    for (let C = 0; C <= 4; ++C) {
+        const cell_address = XLSX.utils.encode_cell({ r: 7, c: C });
+        if (ws[cell_address]) {
+            ws[cell_address].s = {
+                font: { bold: true, color: { rgb: "FFFFFF" }, sz: 12 },
+                fill: { fgColor: { rgb: "5C2D91" } },
+                alignment: { horizontal: "center", vertical: "center" }
+            };
+        }
+    }
+    
+    // Fila de totales
+    const totalRow = 8 + numActivities + 1;
+    for (let C = 0; C <= 4; ++C) {
+        const cell_address = XLSX.utils.encode_cell({ r: totalRow, c: C });
+        if (ws[cell_address]) {
+            ws[cell_address].s = {
+                font: { bold: true, sz: 12, color: { rgb: "5C2D91" } },
+                fill: { fgColor: { rgb: "E6E6FA" } },
+                alignment: { horizontal: "center", vertical: "center" }
+            };
+        }
+    }
+    
+    // Ajustar ancho de columnas
+    ws['!cols'] = [
+        { wch: 5 },   // Logo
+        { wch: 35 },  // Actividad
+        { wch: 18 },  // Fecha
+        { wch: 12 },  // Inscritos
+        { wch: 12 },  // Pagaron
+        { wch: 12 }   // Pendientes
+    ];
+}
+
+// NUEVA FUNCIÓN: Aplicar estilos a las hojas de actividades individuales
+function applyActivityStyles(ws, numUsers) {
+    const cellBorder = {
+        top: { style: "thin", color: { rgb: "5C2D91" } },
+        bottom: { style: "thin", color: { rgb: "5C2D91" } },
+        left: { style: "thin", color: { rgb: "5C2D91" } },
+        right: { style: "thin", color: { rgb: "5C2D91" } }
+    };
+    
+    // Encabezados de tabla (fila 7)
+    for (let C = 0; C <= 5; ++C) {
+        const cell_address = XLSX.utils.encode_cell({ r: 7, c: C });
+        if (ws[cell_address]) {
+            ws[cell_address].s = {
+                font: { bold: true, color: { rgb: "FFFFFF" }, sz: 11 },
+                fill: { fgColor: { rgb: "5C2D91" } },
+                border: cellBorder,
+                alignment: { horizontal: "center", vertical: "center" }
+            };
+        }
+    }
+    
+    // Celdas de datos
+    for (let R = 8; R < 8 + numUsers; ++R) {
+        for (let C = 0; C <= 5; ++C) {
+            const cell_address = XLSX.utils.encode_cell({ r: R, c: C });
+            if (ws[cell_address]) {
+                ws[cell_address].s = {
+                    fill: { fgColor: { rgb: (R % 2 === 0) ? "F8F8F8" : "FFFFFF" } },
+                    border: cellBorder,
+                    alignment: { horizontal: "left", vertical: "center" }
+                };
+            }
+        }
+    }
+    
+    // Ajustar ancho de columnas
+    ws['!cols'] = [
+        { wch: 5 },   // Logo
+        { wch: 18 },  // Nombre
+        { wch: 18 },  // Apellido
+        { wch: 15 },  // Teléfono
+        { wch: 25 },  // Correo
+        { wch: 8 },   // Pago
+        { wch: 18 }   // Fecha Registro
+    ];
+}
+
+// FUNCIÓN MEJORADA: Modificar la función exportTableToExcel existente para incluir título de actividad
+function exportTableToExcelWithTitle(tableId, filename = '', activityTitle = '') {
+    const table = document.getElementById(tableId);
+    if (!table) return;
+
+    // Datos institucionales
+    const parroquia = "Parroquia San Pablo Apóstol";
+    const direccion = "Av Caurimare, Colinas de Bello Monte";
+    const tituloActividad = activityTitle ? `Actividad: ${activityTitle}` : '';
+    const fechaReporte = `Fecha del reporte: ${new Date().toLocaleDateString('es-ES')}`;
+
+    // 1. Obtener los datos de la tabla
+    const data = [];
+    const headers = [];
+    table.querySelectorAll('thead th').forEach(th => headers.push(th.innerText));
+    data.push(headers);
+
+    table.querySelectorAll('tbody tr').forEach(tr => {
+        const row = [];
+        tr.querySelectorAll('td').forEach(td => row.push(td.innerText));
+        data.push(row);
+    });
+
+    // 2. Insertar filas institucionales y título antes de la tabla
+    const extraRows = [
+        ["✝️", parroquia],
+        ["", direccion],
+        ["", ""],
+        ["", tituloActividad],
+        ["", fechaReporte],
+        ["", `Total de registros: ${data.length - 1}`],
+        [] // Fila vacía antes de la tabla
+    ];
+    const finalData = [...extraRows, ...data];
+
+    // 3. Crear la hoja de trabajo
+    const ws = XLSX.utils.aoa_to_sheet(finalData);
+
+    // 4. Aplicar estilos mejorados
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    const cellBorder = {
+        top: { style: "medium", color: { rgb: "5C2D91" } },
+        bottom: { style: "medium", color: { rgb: "5C2D91" } },
+        left: { style: "medium", color: { rgb: "5C2D91" } },
+        right: { style: "medium", color: { rgb: "5C2D91" } }
+    };
+
+    // Estilo para logo y parroquia (primera fila)
+    const cellLogo = XLSX.utils.encode_cell({ r: 0, c: 0 });
+    if (ws[cellLogo]) {
+        ws[cellLogo].s = {
+            font: { bold: true, sz: 22, color: { rgb: "D4AF37" } },
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+    const cellParroquia = XLSX.utils.encode_cell({ r: 0, c: 1 });
+    if (ws[cellParroquia]) {
+        ws[cellParroquia].s = {
+            font: { bold: true, sz: 18, color: { rgb: "5C2D91" } },
+            alignment: { horizontal: "left", vertical: "center" }
+        };
+    }
+
+    // Título de actividad centrado y grande
+    const cellTitulo = XLSX.utils.encode_cell({ r: 3, c: 1 });
+    if (ws[cellTitulo]) {
+        ws[cellTitulo].s = {
+            font: { bold: true, sz: 16, color: { rgb: "D4AF37" } },
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+
+    // Encabezados de tabla
+    for (let C = range.s.c; C <= range.e.c; ++C) {
+        const cell_address = XLSX.utils.encode_cell({ r: 6, c: C });
+        if (!ws[cell_address]) continue;
+        ws[cell_address].s = {
+            font: { bold: true, color: { rgb: "FFFFFF" }, sz: 12 },
+            fill: { fgColor: { rgb: "5C2D91" } },
+            border: cellBorder,
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+
+    // Celdas de datos
+    for (let R = 7; R <= range.e.r; ++R) {
+        for (let C = range.s.c; C <= range.e.c; ++C) {
+            const cell_address = XLSX.utils.encode_cell({ r: R, c: C });
+            if (!ws[cell_address]) continue;
+            ws[cell_address].s = {
+                fill: { fgColor: { rgb: (R % 2 === 0) ? "F5F5F5" : "E6E6E6" } },
+                border: cellBorder,
+                alignment: { horizontal: "center", vertical: "center" }
+            };
+        }
+    }
+
+    // Ajustar ancho de columnas
+    ws['!cols'] = [{ wch: 5 }]; // Logo pequeño
+    for (let C = 1; C < headers.length + 1; ++C) {
+        ws['!cols'].push({ wch: C === 1 ? 32 : 22 }); // Parroquia más ancha
+    }
+
+    // 5. Crear el libro y exportar
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Reporte");
+    XLSX.writeFile(wb, (filename ? filename : 'reporte_actividad') + ".xlsx");
+}</script>
+            <!-- Gestión de Actividades -->
+<!-- Gestión de Actividades -->
+<div class="search-section">
+    <h4 class="mb-4">Gestión de Actividades</h4>
+    <div class="d-flex gap-2 mb-3">
+        <button class="btn btn-success flex-fill" onclick="downloadAllActivities()">
+            <i class="fas fa-file-excel"></i> Descargar Todas las Actividades
+        </button>
+    </div>
+    <div class="input-group mb-3">
+        <input type="text" class="form-control" id="activitySearch" placeholder="Buscar actividad...">
+    </div>
+    <div id="activitySearchResults" class="mt-3"></div>
+    <div id="activityDetails" class="mt-4"></div>
+</div>
+            <div style="position: sticky; bottom: 0; padding: 10px 20px; background: white; border-top: 1px solid #eee;">
+    <button class="btn btn-sm btn-outline-danger w-100" onclick="logout()">
+        <i class="bi bi-power"></i> Salir
+    </button>
+</div>
+        </div>
+        
+        
+
+        <!-- Calendario -->
+        <div id="calendar-container">
+            <div id='calendar'></div>
+        </div>
+    </div>
+<!-- 1. AGREGAR ESTE BOTÓN EN LA SECCIÓN DE BOTONES FLOTANTES -->
+<!-- Reemplaza la sección de botones flotantes existente con esta: -->
+<div class="floating-activity-buttons">
+    <button class="btn btn-warning mb-2 w-100" onclick="showAddActivityModal()">
+        <i class="fas fa-plus-circle"></i> Crear Actividad
+    </button>
+    <button class="btn btn-primary mb-2 w-100" onclick="window.location.href='actividades.php'">
+        <i class="fas fa-pen-to-square"></i> Inscribirse en Actividades
+    </button>
+    <button class="btn btn-success w-100" onclick="window.location.href='../mis_actividades.php'">
+        <i class="fas fa-list-check"></i> Mis Actividades
+    </button>
+</div>
+
+<!-- 2. AGREGAR ESTE MODAL DESPUÉS DEL CONTAINER-ADMIN (antes del cierre de </body>) -->
+<!-- Modal para agregar actividad -->
+<div class="modal fade" id="addActivityModal" tabindex="-1" aria-labelledby="addActivityModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header" style="background: var(--color-primario); color: white;">
+                <h5 class="modal-title" id="addActivityModalLabel">
+                    <i class="fas fa-plus-circle"></i> Nueva Actividad
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <form id="addActivityForm">
+                    <div class="mb-3">
+                        <label for="nombreActividad" class="form-label">Nombre de la Actividad</label>
+                        <input type="text" class="form-control" id="nombreActividad" required maxlength="60">
+                        <div class="form-text">Máximo 60 caracteres</div>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="fechaActividad" class="form-label">Fecha y Hora</label>
+                        <input type="datetime-local" class="form-control" id="fechaActividad" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="tipoActividad" class="form-label">Tipo de Actividad</label>
+                        <select class="form-select" id="tipoActividad">
+                            <option value="">Seleccione un tipo (opcional)</option>
+                            <option value="1">Liturgia</option>
+                            <option value="2">Caritas parroquial</option>
+                            <option value="3">Catequesis</option>
+                            <option value="4">Actividades especiales</option>
+                            <option value="5">Grupos de Apostolado</option>
+                        </select>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                    <i class="fas fa-times"></i> Cancelar
+                </button>
+                <button type="button" class="btn btn-primary" onclick="saveActivity()" style="background: var(--color-primario);">
+                    <i class="fas fa-save"></i> Guardar Actividad
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 3. AGREGAR ESTAS FUNCIONES JAVASCRIPT EN LA SECCIÓN DE SCRIPTS -->
+<script>
+// Mostrar modal para agregar actividad
+function showAddActivityModal() {
+    const modal = new bootstrap.Modal(document.getElementById('addActivityModal'));
+    modal.show();
+    
+    // Limpiar formulario
+    document.getElementById('addActivityForm').reset();
+}
+
+// Guardar nueva actividad
+async function saveActivity() {
+    const nombreActividad = document.getElementById('nombreActividad').value.trim();
+    const fechaActividad = document.getElementById('fechaActividad').value;
+    const tipoActividad = document.getElementById('tipoActividad').value;
+    
+    // Validaciones
+    if (!nombreActividad) {
+        Toastify({
+            text: "⚠️ El nombre de la actividad es obligatorio",
+            duration: 3000,
+            close: true,
+            gravity: "top",
+            position: "right",
+            backgroundColor: "linear-gradient(to right, #ff9800, #ffc107)",
+        }).showToast();
+        return;
+    }
+    
+    if (!fechaActividad) {
+        Toastify({
+            text: "⚠️ La fecha y hora son obligatorias",
+            duration: 3000,
+            close: true,
+            gravity: "top",
+            position: "right",
+            backgroundColor: "linear-gradient(to right, #ff9800, #ffc107)",
+        }).showToast();
+        return;
+    }
+    
+    // Mostrar loader
+    const loadingToast = Toastify({
+        text: "Guardando actividad...",
+        duration: -1,
+        close: true,
+        gravity: "top",
+        position: "right",
+        backgroundColor: "linear-gradient(to right, #00b09b, #96c93d)",
+    }).showToast();
+    
+    try {
+        const response = await axios.post('save_activity.php', {
+            nombre_actividad: nombreActividad,
+            fecha_actividad: fechaActividad,
+            id_tipo_actividad: tipoActividad || null
+        });
+        
+        if (response.data.success) {
+            // Cerrar modal
+            const modal = bootstrap.Modal.getInstance(document.getElementById('addActivityModal'));
+            modal.hide();
+            
+            // Mostrar éxito
+            Toastify({
+                text: "✅ Actividad creada correctamente",
+                duration: 3000,
+                close: true,
+                gravity: "top",
+                position: "right",
+                backgroundColor: "linear-gradient(to right, #00b09b, #96c93d)",
+            }).showToast();
+            
+            // Limpiar formulario
+            document.getElementById('addActivityForm').reset();
+            
+        } else {
+            throw new Error(response.data.error || 'Error desconocido');
+        }
+        
+    } catch (error) {
+        console.error('Error al guardar actividad:', error);
+        Toastify({
+            text: `❌ Error: ${error.response?.data?.error || error.message || 'Error al guardar la actividad'}`,
+            duration: 4000,
+            close: true,
+            gravity: "top",
+            position: "right",
+            backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+        }).showToast();
+    } finally {
+        loadingToast.hideToast();
+    }
+}
+</script>
+    <!-- Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style/dist/xlsx.bundle.js"></script>
+    <script src='https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.8/main.min.js'></script>
+    <script src='https://cdn.jsdelivr.net/npm/@fullcalendar/daygrid@6.1.8/main.min.js'></script>
+    <script src='https://cdn.jsdelivr.net/npm/@fullcalendar/interaction@6.1.8/main.min.js'></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css">
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <script>    // ...existing code...
+function exportTableToExcel(tableId, filename = '', activityTitle = '') {
+    const table = document.getElementById(tableId);
+    if (!table) return;
+
+    // Datos institucionales
+    const parroquia = "Parroquia San Pablo Apóstol";
+    const direccion = "Av Caurimare, Colinas de Bello Monte";
+    const tituloActividad = activityTitle ? `Actividad: ${activityTitle}` : '';
+
+    // 1. Obtener los datos de la tabla
+    const data = [];
+    const headers = [];
+    table.querySelectorAll('thead th').forEach(th => headers.push(th.innerText));
+    data.push(headers);
+
+    table.querySelectorAll('tbody tr').forEach(tr => {
+        const row = [];
+        tr.querySelectorAll('td').forEach(td => row.push(td.innerText));
+        data.push(row);
+    });
+
+    // 2. Insertar filas institucionales y título antes de la tabla
+    // El logo solo puede ser un texto o emoji en XLSX.js Community (no imagen real)
+    // Si tienes SheetJS Pro puedes insertar imágenes reales
+    const logo = "✝️"; // Puedes cambiar por otro emoji o texto
+    const extraRows = [
+        [logo, parroquia],
+        ["", direccion],
+        ["", ""],
+        ["", tituloActividad],
+        [] // Fila vacía antes de la tabla
+    ];
+    const finalData = [...extraRows, ...data];
+
+    // 3. Crear la hoja de trabajo
+    const ws = XLSX.utils.aoa_to_sheet(finalData);
+
+    // 4. Aplicar estilos
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    const cellBorder = {
+        top: { style: "medium", color: { rgb: "5C2D91" } },
+        bottom: { style: "medium", color: { rgb: "5C2D91" } },
+        left: { style: "medium", color: { rgb: "5C2D91" } },
+        right: { style: "medium", color: { rgb: "5C2D91" } }
+    };
+
+    // Estilo para logo y parroquia
+    const cellLogo = XLSX.utils.encode_cell({ r: 0, c: 0 });
+    if (ws[cellLogo]) {
+        ws[cellLogo].s = {
+            font: { bold: true, sz: 22, color: { rgb: "D4AF37" } },
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+    const cellParroquia = XLSX.utils.encode_cell({ r: 0, c: 1 });
+    if (ws[cellParroquia]) {
+        ws[cellParroquia].s = {
+            font: { bold: true, sz: 18, color: { rgb: "5C2D91" } },
+            alignment: { horizontal: "left", vertical: "center" }
+        };
+    }
+    // Dirección
+    const cellDireccion = XLSX.utils.encode_cell({ r: 1, c: 1 });
+    if (ws[cellDireccion]) {
+        ws[cellDireccion].s = {
+            font: { sz: 13, color: { rgb: "1E3A8A" } },
+            alignment: { horizontal: "left", vertical: "center" }
+        };
+    }
+    // Título de actividad centrado y grande
+    const cellTitulo = XLSX.utils.encode_cell({ r: 3, c: 1 });
+    if (ws[cellTitulo]) {
+        ws[cellTitulo].s = {
+            font: { bold: true, sz: 16, color: { rgb: "D4AF37" } },
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+
+    // Encabezados de tabla
+    for (let C = range.s.c; C <= range.e.c; ++C) {
+        const cell_address = XLSX.utils.encode_cell({ r: 5, c: C });
+        if (!ws[cell_address]) continue;
+        ws[cell_address].s = {
+            font: { bold: true, color: { rgb: "FFFFFF" }, sz: 12 },
+            fill: { fgColor: { rgb: "5C2D91" } },
+            border: cellBorder,
+            alignment: { horizontal: "center", vertical: "center" }
+        };
+    }
+    // Celdas de datos
+    for (let R = 6; R <= range.e.r; ++R) {
+        for (let C = range.s.c; C <= range.e.c; ++C) {
+            const cell_address = XLSX.utils.encode_cell({ r: R, c: C });
+            if (!ws[cell_address]) continue;
+            ws[cell_address].s = {
+                fill: { fgColor: { rgb: (R % 2 === 0) ? "F5F5F5" : "E6E6E6" } },
+                border: cellBorder,
+                alignment: { horizontal: "center", vertical: "center" }
+            };
+        }
+    }
+
+    // Ajustar ancho de columnas (logo más pequeño)
+    ws['!cols'] = [{ wch: 5 }, { wch: 32 }];
+    for (let C = 2; C < headers.length + 2; ++C) {
+        ws['!cols'].push({ wch: 22 });
+    }
+
+    // 5. Crear el libro y exportar
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Reporte");
+    XLSX.writeFile(wb, (filename ? filename : 'reporte_actividad') + ".xlsx");
+}
+// ...existing code...</script>
+<script>
+// Variables para el modal
+let selectedColor = '#2196F3';
+let selectedDateInfo = null;
+
+// Inicializar modal cuando cargue la página
+document.addEventListener('DOMContentLoaded', function() {
+    // Manejar selector de colores
+    const colorOptions = document.querySelectorAll('.color-option');
+    colorOptions.forEach(option => {
+        option.addEventListener('click', function() {
+            colorOptions.forEach(opt => opt.classList.remove('selected'));
+            this.classList.add('selected');
+            selectedColor = this.dataset.color;
+        });
+    });
+});
+
+// Mostrar modal para agregar evento
+
+function showEventModal(dateInfo) {
+    selectedDateInfo = dateInfo;
+    
+    // Mostrar fecha seleccionada
+    const date = new Date(dateInfo.dateStr);
+    const options = { 
+        weekday: 'long', 
+        year: 'numeric', 
+        month: 'long', 
+        day: 'numeric' 
+    };
+    document.getElementById('selectedDate').textContent = date.toLocaleDateString('es-ES', options);
+    
+    // Limpiar formulario
+    document.getElementById('eventForm').reset();
+    document.getElementById('eventTitle').focus();
+    
+    // Resetear color seleccionado
+    document.querySelectorAll('.color-option').forEach(opt => opt.classList.remove('selected'));
+    document.querySelector('[data-color="#2196F3"]').classList.add('selected');
+    selectedColor = '#2196F3';
+    
+    // Mostrar modal
+    const modal = new bootstrap.Modal(document.getElementById('addEventModal'));
+    modal.show();
+}
+
+// Guardar evento desde el modal
+// Guardar evento desde el modal
+async function saveEventFromModal() {
+    const title = document.getElementById('eventTitle').value.trim();
+    
+    if (!title) {
+        Toastify({
+            text: "El título del evento es obligatorio",
+            duration: 3000,
+            backgroundColor: "linear-gradient(to right, #ff9800, #ffc107)",
+        }).showToast();
+        return;
+    }
+
+    const newEvent = {
+        title: title,
+        start: selectedDateInfo.dateStr,
+        color: selectedColor // Enviar el color seleccionado
+    };
+    
+    // Mostrar loader
+    const saveButton = document.querySelector('#addEventModal .btn-primary');
+    const originalText = saveButton.innerHTML;
+    saveButton.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Guardando...';
+    saveButton.disabled = true;
+    
+    try {
+        const response = await fetch('save_event.php', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(newEvent)
+        });
+        
+        const eventData = await response.json();
+        
+        if (eventData.success) {
+            // Agregar el evento al calendario con su color
+            calendar.addEvent({
+                id: eventData.id,
+                title: eventData.event.NOMBRE_EVENTO,
+                start: eventData.event.FECHA_EVENTO,
+                color: eventData.event.COLOR_EVENTO
+            });
+            
+            // Cerrar modal
+            const modal = bootstrap.Modal.getInstance(document.getElementById('addEventModal'));
+            modal.hide();
+            
+            Toastify({
+                text: "Evento guardado correctamente",
+                duration: 3000,
+                backgroundColor: "linear-gradient(to right, #00b09b, #96c93d)",
+            }).showToast();
+        } else {
+            throw new Error(eventData.error || 'Error al guardar el evento');
+        }
+        
+    } catch (error) {
+        Toastify({
+            text: `Error: ${error.message}`,
+            duration: 3000,
+            backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+        }).showToast();
+    } finally {
+        saveButton.innerHTML = originalText;
+        saveButton.disabled = false;
+    }
+}
+</script>
+    <script>
+        
+        // Función para generar colores aleatorios
+        function getRandomColor() {
+            const colors = ['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#E91E63', '#607D8B'];
+            return colors[Math.floor(Math.random() * colors.length)];
+        }
+
+        // Inicialización del calendario (basado en tu calendar.js)
+        document.addEventListener('DOMContentLoaded', function() {
+            var calendarEl = document.getElementById('calendar');
+
+calendar = new FullCalendar.Calendar(calendarEl, {
+                initialView: 'dayGridMonth',
+                locale: 'es',
+                headerToolbar: {
+                    left: 'prev,next today',
+                    center: 'title',
+                    right: 'dayGridMonth,timeGridWeek,timeGridDay'
+                },
+                events: './get_events.php',
+                
+                // Configuración mejorada para eventos
+                eventDisplay: 'block',
+                eventTimeFormat: {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    meridiem: 'short'
+                },
+                
+                // Configuración de colores
+                eventColor: '#2196F3',
+                eventBackgroundColor: '#2196F3',
+                eventBorderColor: '#1976D2',
+                eventTextColor: '#ffffff',
+                
+                // Ajustes para mostrar el contenido completo
+                dayMaxEvents: true,
+                dayPopoverFormat: { month: 'long', day: 'numeric', year: 'numeric' },
+                
+dateClick: function(info) {
+    showEventModal(info);
+},
+                eventContent: function(info) {
+                    return {
+                        html: `
+                        <div class="fc-event-content">
+                            <div class="event-title">${info.event.title}</div>
+                        </div>
+                        `
+                    }
+                },
+
+                eventClick: function(info) {
+                    const confirmation = confirm(`¿Desea eliminar el evento "${info.event.title}"?`);
+                    if (confirmation) {
+                        const loadingToast = Toastify({
+                            text: "Eliminando evento...",
+                            duration: -1,
+                            close: true,
+                            gravity: "top",
+                            position: "right",
+                            backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+                        }).showToast();
+
+                        fetch('delete_event.php', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json'
+                            },
+                            body: JSON.stringify({ id: info.event.id })
+                        })
+                        .then(response => {
+                            if (!response.ok) throw new Error('Error al eliminar evento');
+                            return response.json();
+                        })
+                        .then(data => {
+                            if (data.success) {
+                                info.event.remove();
+                                Toastify({
+                                    text: "✅ Evento eliminado correctamente",
+                                    duration: 3000,
+                                    backgroundColor: "linear-gradient(to right, #00b09b, #96c93d)",
+                                }).showToast();
+                            } else {
+                                Toastify({
+                                    text: `❌ Error al eliminar: ${data.error || 'Razón desconocida'}`,
+                                    duration: 3000,
+                                    backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+                                }).showToast();
+                            }
+                        })
+                        .catch(error => {
+                            Toastify({
+                                text: `❌ Error: ${error.message}`,
+                                duration: 3000,
+                                backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+                            }).showToast();
+                        })
+                        .finally(() => loadingToast.hideToast());
+                    }
+                }
+            });
+            
+            calendar.render();
+        });
+
+        // Búsqueda de usuarios (original)
+        const userSearch = document.getElementById('userSearch');
+        userSearch.addEventListener('input', debounce(async (e) => {
+            const query = e.target.value.trim();
+            if(query.length > 1) {
+                try {
+                    const response = await axios.get(`search_users.php?query=${encodeURIComponent(query)}`);
+                    showSearchResults(response.data);
+                } catch (error) {
+                    console.error('Error en búsqueda:', error);
+                    document.getElementById('searchResults').innerHTML =
+                        '<div class="alert alert-danger">Error en la búsqueda</div>';
+                }
+            } else {
+                document.getElementById('searchResults').innerHTML = '';
+            }
+        }, 300));
+
+        function showSearchResults(users) {
+            const resultsContainer = document.getElementById('searchResults');
+            if(users.length === 0) {
+                resultsContainer.innerHTML = '<div class="text-muted p-2">No se encontraron resultados</div>';
+                return;
+            }
+            resultsContainer.innerHTML = users.map(user => `
+                <div class="user-result" onclick="showUserDetails(${user.ID_USUARIO})">
+                    <div class="fw-bold">${user.Nombre} ${user.Apellido}</div>
+                    <small class="text-muted">@${user.Nombre_Usuario}</small>
+                </div>
+            `).join('');
+        }
+
+        async function showUserDetails(userId) {
+    try {
+        const response = await axios.get(`get_user.php?id=${userId}`);
+        const user = response.data;
+        let actividadesHTML = '';
+
+        if (user.actividades && user.actividades.length > 0) {
+            actividadesHTML = `
+                <div class="mt-4">
+                    <h6 class="border-bottom pb-2">Actividades Inscritas</h6>
+                    <div class="table-responsive">
+                        <table id="user-activities-table" class="table table-sm table-hover">
+                            <thead>
+                                <tr>
+                                    <th>Actividad</th>
+                                    <th>Fecha</th>
+                                    <th>Registro</th>
+                                    <th>Pago</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${user.actividades.map(act => `
+                                    <tr>
+                                        <td>${act.NOMBRE_ACTIVIDAD}</td>
+                                        <td>${act.FECHA_ACTIVIDAD}</td>
+                                        <td>${act.FECHA_REGISTRO}</td>
+                                        <td>
+                                            <span id="pago-${act.ID_USUARIO_ACTIVIDAD}" 
+                                                  style="cursor: pointer; color: blue;" 
+                                                  onclick="togglePago(${act.ID_USUARIO_ACTIVIDAD}, '${act.PAGO}')">
+                                                ${act.PAGO} <!-- Mostrar directamente el valor de PAGO -->
+                                            </span>
+                                        </td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        } else {
+            actividadesHTML = `
+                <div class="mt-4">
+                    <h6 class="border-bottom pb-2">Actividades Inscritas</h6>
+                    <div class="alert alert-info">No hay actividades</div>
+                </div>
+            `;
+        }
+
+        document.getElementById('userDetails').innerHTML = `
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <h5 class="card-title">${user.Nombre} ${user.Apellido}</h5>
+                    <div class="row">
+                        <div class="col-md-6">
+                            <p class="mb-2">
+                                <span class="badge bg-primary">Teléfono</span><br>
+                                ${user.Telefono}
+                            </p>
+                        </div>
+                        <div class="col-md-6">
+                            <p class="mb-2">
+                                <span class="badge bg-success">Correo</span><br>
+                                ${user.Correo}
+                            </p>
+                        </div>
+                    </div>
+                    <div class="mt-2">
+                        <span class="badge bg-info">Rol: ${user.ROL}</span>
+                        <span class="badge bg-secondary">Usuario: ${user.Nombre_Usuario}</span>
+                    </div>
+                    <button class="btn btn-success my-3" onclick="exportTableToExcel('user-activities-table', 'Actividades_${user.Nombre_Usuario}')">
+                        <i class="fas fa-file-excel"></i> Descargar Actividades en Excel
+                    </button>
+                    ${actividadesHTML}
+                </div>
+            </div>
+        `;
+    } catch (error) {
+        console.error('Error cargando detalles:', error);
+        document.getElementById('userDetails').innerHTML = `
+            <div class="alert alert-danger">Error al cargar detalles</div>
+        `;
+    }
+}
+
+        // Alternar estado de PAGO (original)
+   // Alternar estado de PAGO (versión corregida)
+// ...existing code...
+async function togglePago(idUsuarioActividad, currentPago) {
+    // Convertir el valor actual a booleano (1/0)
+    const currentStatus = currentPago === 1 || currentPago === 'Sí' ? 1 : 0;
+    const newStatus = currentStatus ? 0 : 1;
+    const newText = newStatus ? 'Sí' : 'No';
+
+    try {
+        // Enviar solicitud al backend para actualizar el estado de pago
+        const response = await axios.post('update_pago.php', {
+            id_usuario_actividad: idUsuarioActividad,
+            pago: newStatus
+        });
+
+        if (response.data.success) {
+            const element = document.getElementById(`pago-${idUsuarioActividad}`);
+            if (element) {
+                // Actualizar visualmente el estado
+                element.textContent = newText;
+                // Actualizar la función onclick con el nuevo estado
+                element.setAttribute('onclick', `togglePago(${idUsuarioActividad}, '${newText}')`);
+                // Mostrar notificación de éxito
+                Toastify({
+                    text: "✅ Estado de pago actualizado",
+                    duration: 3000,
+                    close: true,
+                    gravity: "top",
+                    position: "right",
+                    backgroundColor: "linear-gradient(to right, #00b09b, #96c93d)",
+                }).showToast();
+            }
+        } else {
+            Toastify({
+                text: `❌ Error: ${response.data.error || 'Error al actualizar el pago'}`,
+                duration: 3000,
+                close: true,
+                gravity: "top",
+                position: "right",
+                backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+            }).showToast();
+        }
+    } catch (error) {
+        console.error('Error al actualizar el pago:', error);
+        Toastify({
+            text: `❌ Error de conexión: ${error.message}`,
+            duration: 3000,
+            close: true,
+            gravity: "top",
+            position: "right",
+            backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+        }).showToast();
+    }
+}
+// ...existing code...
+        // Búsqueda de actividades
+        const activitySearch = document.getElementById('activitySearch');
+        activitySearch.addEventListener('input', debounce(async (e) => {
+            const query = e.target.value.trim();
+            if(query.length > 1) {
+                try {
+                    const response = await axios.get(`search_activities.php?query=${encodeURIComponent(query)}`);
+                    showActivitySearchResults(response.data);
+                } catch (error) {
+                    console.error('Error en búsqueda de actividades:', error);
+                    document.getElementById('activitySearchResults').innerHTML =
+                        '<div class="alert alert-danger">Error en la búsqueda</div>';
+                }
+            } else {
+                document.getElementById('activitySearchResults').innerHTML = '';
+            }
+        }, 300));
+
+        function showActivitySearchResults(activities) {
+            const resultsContainer = document.getElementById('activitySearchResults');
+            if(activities.length === 0) {
+                resultsContainer.innerHTML = '<div class="text-muted p-2">No se encontraron resultados</div>';
+                return;
+            }
+            resultsContainer.innerHTML = activities.map(activity => `
+                <div class="user-result" onclick="showActivityDetails(${activity.ID_ACTIVIDAD})">
+                    <div class="fw-bold">${activity.NOMBRE_ACTIVIDAD}</div>
+                    <small class="text-muted">${activity.FECHA_ACTIVIDAD}</small>
+                </div>
+            `).join('');
+        }
+
+        // Mostrar detalles de actividad
+        async function showActivityDetails(activityId) {
+    try {
+        const response = await axios.get(`get_actividad_usuarios.php?id=${activityId}`);
+        const activity = response.data;
+        let usuariosHTML = '';
+
+        if (activity.usuarios && activity.usuarios.length > 0) {
+            usuariosHTML = `
+                <div class="mt-4">
+                    <h6 class="border-bottom pb-2">Usuarios Inscritos</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover" id="activity-users-table">
+                            <thead>
+                                <tr>
+                                    <th>Nombre</th>
+                                    <th>Teléfono</th>
+                                    <th>Correo</th>
+                                    <th>Pago</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${activity.usuarios.map(user => `
+                                    <tr>
+                                        <td>${user.Nombre} ${user.Apellido}</td>
+                                        <td>${user.Telefono}</td>
+                                        <td>${user.Correo}</td>
+                                        <td>
+                                            ${user.PAGO === 1 ? 'Sí' : 'No'} <!-- Mostrar directamente el valor -->
+                                        </td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        } else {
+            usuariosHTML = `
+                <div class="mt-4">
+                    <h6 class="border-bottom pb-2">Usuarios Inscritos</h6>
+                    <div class="alert alert-info">No hay usuarios inscritos</div>
+                </div>
+            `;
+        }
+
+        document.getElementById('activityDetails').innerHTML = `
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <h5 class="card-title">${activity.nombre_actividad}</h5>
+                    <p class="mb-2"><span class="badge bg-primary">Fecha</span><br>${activity.fecha_actividad}</p>
+                    <button class="btn btn-success my-3" onclick="exportTableToExcel('activity-users-table', 'Usuarios_${activity.nombre_actividad}')">
+                        <i class="fas fa-file-excel"></i> Descargar Usuarios en Excel
+                    </button>
+                    ${usuariosHTML}
+                </div>
+            </div>
+        `;
+    } catch (error) {
+        console.error('Error cargando detalles de la actividad:', error);
+        document.getElementById('activityDetails').innerHTML = `
+            <div class="alert alert-danger">Error al cargar detalles</div>
+        `;
+    }
+}
+
+
+
+        // Utilidades
+        function debounce(func, timeout = 300) {
+            let timer;
+            return (...args) => {
+                clearTimeout(timer);
+                timer = setTimeout(() => func.apply(this, args), timeout);
+            };
+        }
+
+        function logout() {
+    fetch('logout.php')
+        .then(response => {
+            if(response.ok) {
+                window.location.href = 'logout.php';
+            } else {
+                Toastify({
+                    text: "❌ Error al cerrar sesión",
+                    duration: 3000,
+                    close: true,
+                    gravity: "top",
+                    position: "right",
+                    backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+                }).showToast();
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            Toastify({
+                text: "❌ Error de conexión",
+                duration: 3000,
+                close: true,
+                gravity: "top",
+                position: "right",
+                backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+            }).showToast();
+        });
+}
+    </script>
+    <script>
+function logout() {
+    // Mostrar mensaje de cerrando sesión
+    const logoutToast = Toastify({
+        text: "Cerrando sesión...",
+        duration: -1,
+        close: true,
+        gravity: "top",
+        position: "right",
+        backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+    }).showToast();
+    
+    // Realizar logout y limpiar caché
+    fetch('logout.php', {
+        cache: 'no-store',
+        headers: {
+            'Cache-Control': 'no-cache'
+        }
+    })
+    .then(response => {
+        if (response.ok) {
+            // Forzar recarga sin caché
+            window.location.replace('index.php?from_logout=1&nocache=' + Date.now());
+        } else {
+            throw new Error('Error en el servidor');
+        }
+    })
+    .catch(error => {
+        console.error('Error:', error);
+        Toastify({
+            text: "❌ Error al cerrar sesión",
+            duration: 3000,
+            close: true,
+            gravity: "top",
+            position: "right",
+            backgroundColor: "linear-gradient(to right, #ff5f6d, #ffc371)",
+        }).showToast();
+    })
+    .finally(() => {
+        logoutToast.hideToast();
+    });
+}
+
+// Manejar inactividad del usuario
+let inactivityTimer = function() {
+    let timeout;
+    const inactivityPeriod = 1200000; // 20 minutos en milisegundos
+    
+    const resetTimer = () => {
+        clearTimeout(timeout);
+        timeout = setTimeout(logout, inactivityPeriod);
+        
+        // Opcional: enviar ping al servidor para mantener sesión activa
+        fetch('keepalive.php', {
+            cache: 'no-store'
+        }).catch(() => {});
+    };
+    
+    // Eventos que resetearán el temporizador
+    window.onload = resetTimer;
+    window.onmousemove = resetTimer;
+    window.onmousedown = resetTimer;
+    window.ontouchstart = resetTimer;
+    window.onkeypress = resetTimer;
+    window.onclick = resetTimer;
+inactivityTimer();l = resetTimer;
+};
+// Prevenir retroceso después de logout o sesión expirada
+window.onload = function() {
+    if (performance.navigation.type === 2 || 
+        window.location.search.includes('from_logout') || 
+        window.location.search.includes('session_expired')) {
+        performance.navigation.type === 2 || 
+        // Limpiar caché y evitar retrocesoom_logout') || 
+        window.location.replace('index.php?nocache=' + Date.now());
+        if (window.history.replaceState) {
+            window.history.replaceState(null, null, window.location.href);
+        }indow.location.replace('index.php?nocache=' + Date.now());
+    }   if (window.history.replaceState) {
+};          window.history.replaceState(null, null, window.location.href);
+        }
+// Bloquear caché de páginas
+window.onpageshow = function(event) {
+    if (event.persisted) {
+        window.location.reload();
+    }w.onpageshow = function(event) {
+};  if (event.persisted) {
+</body> window.location.reload();
+
+<!-- Botones flotantes de actividades -->', 'admin.php');
+<div class="floating-activity-buttons">
+    <button class="btn btn-primary mb-2 w-100" onclick="window.location.href='actividades.php'">
+        <i class="fas fa-pen-to-square"></i> Inscribirse en Actividades
+    
+    <button class="btn btn-success w-100" onclick="window.location.href='../mis_actividades.php'">
+        <i class="fas fa-list-check"></i> Mis Actividades
+    </button>
+</div>utton class="btn btn-success w-100" onclick="window.location.href='../mis_actividades.php'">
+<!-- FontAwesome para iconos -->eck"></i> Mis Actividades
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+</html>
+<!-- FontAwesome para iconos -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+</html>
